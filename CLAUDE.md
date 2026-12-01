@@ -1,3 +1,11 @@
+# Commits and pull requests
+
+- Before each `git commit`, read the `conventional-commits` skill
+  (`.claude/skills/conventional-commits/SKILL.md`) and follow it. This applies
+  in the workspace root and in every submodule, and to each agent.
+- Do not add a `Co-authored-by: Codex` trailer to commit messages.
+- Do not add "Generated with Codex" or any other Codex attribution to commit messages or pull request descriptions.
+
 # CrownOS workspace
 
 This repository contains each CrownOS component as a Git submodule, side by
