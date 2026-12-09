@@ -28,8 +28,7 @@ pins the component releases that go into the ISO.
 
 ## 2. Install the tools
 
-You need Arch Linux or CachyOS. CI builds on Arch Linux, and the ISO build
-needs `pacman`, `makepkg` and `archiso`.
+CI uses Arch Linux. The ISO build needs `pacman`, `makepkg` and `archiso`.
 
 1. Install the base tools:
 
