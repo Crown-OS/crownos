@@ -254,3 +254,8 @@
 	url = https://github.com/Crown-OS/crownos-secrets-manager.git
 	branch = main
 	ignore = all
+[submodule "crownos-inference"]
+	path = crownos-inference
+	url = https://github.com/Crown-OS/crownos-inference.git
+	branch = main
+	ignore = all
