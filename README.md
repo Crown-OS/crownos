@@ -1,6 +1,13 @@
-# crownos
+# CrownOS
 
-This repository contains all the crownos components as git submodules.
+This is the base workspace for CrownOS. It contains the component submodules,
+the shared compiler configuration and the Linux profile assistant. The
+profile release builder uses PGO and LLVM BOLT for both Linux programs.
+
+- [Choose a profile and migrate an existing Linux install](platforms/README.md)
+- [Build and release the x86, Mac and Snapdragon profiles](docs/platforms.md)
+
+## Component development
 
 ```sh
 git clone https://github.com/Crown-OS/crownos.git

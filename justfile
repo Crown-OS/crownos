@@ -37,3 +37,16 @@ add repository directory="":
 # Stage the submodule pointers at the tip of each remote branch (maintainers)
 bump:
     scripts/bump.sh
+
+# Show the CPU profiles from the three sibling platform repositories
+platforms:
+    python3 scripts/build_platforms.py --list
+
+# Build the Linux migration kit for all profiles or the named profiles
+[positional-arguments]
+platform-build *arguments:
+    python3 scripts/build_platforms.py "$@"
+
+# Verify all release archives, including migration and rollback
+platform-check:
+    python3 tests/verify_release.py dist
