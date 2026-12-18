@@ -1,0 +1,159 @@
+name: Linux component binaries
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    if: startsWith(github.ref, 'refs/tags/linux-v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: x86_64
+          - runner: ubuntu-24.04-arm
+            architecture: aarch64
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      RUSTUP_TOOLCHAIN: 1.100.0
+      COMPONENT: ${{ github.event.repository.name }}
+    steps:
+      - name: Install native dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates git rustup \
+            curl unzip zip clang libclang-dev cmake pkg-config jq python3 zstd libssl-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev libvulkan-dev libfontconfig-dev \
+            libfreetype-dev libdbus-1-dev libbluetooth-dev libxcb1-dev libx11-dev libsystemd-dev \
+            libegl-dev libgles-dev libgbm-dev libpipewire-0.3-dev libasound2-dev libpulse-dev \
+            libsqlite3-dev libatspi2.0-dev libinput-dev libseat-dev libudev-dev libevdev-dev \
+            libpixman-1-dev libdrm-dev libjpeg-dev libheif-dev libpoppler-glib-dev libcairo2-dev \
+            libgstreamer-plugins-base1.0-dev libavcodec-dev libavutil-dev libavformat-dev \
+            libavdevice-dev libavfilter-dev libswscale-dev libswresample-dev libshaderc-dev
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc -Vv
+      - uses: actions/checkout@v4
+        with:
+          path: ${{ github.event.repository.name }}
+          persist-credentials: false
+      - name: Resolve sibling path dependencies
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/$COMPONENT"
+          while :; do
+            missing=$(find . -name Cargo.toml -print0 |
+              while IFS= read -r -d '' file; do
+                sed -nE 's/.*path *= *"([^"]+)".*/\1/p' "$file" |
+                  while read -r path; do
+                    realpath -m --relative-to=. "$(dirname "$file")/$path" | cut -d/ -f1
+                  done
+              done | sort -u | while read -r name; do [ -e "$name" ] || echo "$name"; done)
+            [[ -n "$missing" ]] || break
+            for name in $missing; do
+              [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]]
+              repo=$name
+              if [[ $name == llts-protocol ]]; then repo=lls-protocol; fi
+              git clone --depth 1 --quiet "https://github.com/Crown-OS/$repo.git" "$name"
+            done
+          done
+          for dir in */.git; do
+            printf '%s  %s\n' "$(git -C "${dir%/.git}" rev-parse HEAD)" "${dir%/.git}"
+          done > SOURCES
+      - name: Build and verify each CPU variant
+        working-directory: ${{ github.event.repository.name }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '3'
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) machine='Advanced Micro Devices X86-64'
+              variants=(x86-64 x86-64-v{2,3,4} znver{1..5});;
+            aarch64) machine=AArch64
+              variants=(arm64 mac-m{1..4} snapdragon-x);;
+            *) exit 1;;
+          esac
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          cargo metadata --no-deps --format-version 1 > ../metadata.json
+          jq -r '.packages[] | .name as $pkg | .targets[] |
+            select(.name != "xtask") |
+            select((.kind | index("bin")) or (.crate_types | index("cdylib"))) |
+            [$pkg,.name,.kind[0],((.["required-features"] // []) | join(","))] | @tsv' \
+            ../metadata.json > ../targets
+          test -s ../targets
+          mkdir -p ../out
+          for profile in "${variants[@]}"; do
+            cpu=$profile
+            case "$profile" in
+              arm64) cpu=generic;;
+              mac-*) cpu=apple-${profile#mac-};;
+              snapdragon-x) cpu=oryon-1;;
+            esac
+            root="$RUNNER_TEMP/$COMPONENT-$profile"
+            mkdir -p "$root/bin" "$root/lib"
+            while read -r package target kind features; do
+              selector=(--bin "$target")
+              file=$target
+              dest=bin
+              if [[ "$kind" != bin ]]; then
+                selector=(--lib)
+                file="lib${target//-/_}.so"
+                dest=lib
+              fi
+              if [[ -n "$features" ]]; then selector+=(--features "$features"); fi
+              cargo rustc --release -p "$package" "${selector[@]}" -- -Ctarget-cpu="$cpu" -Cforce-frame-pointers=yes
+              elf="$CARGO_TARGET_DIR/release/$file"
+              readelf -h "$elf" | grep -F "$machine"
+              install -m755 "$elf" "$root/$dest/$file"
+            done < ../targets
+            cp ../SOURCES Cargo.lock "$root/"
+            for license in LICENSE*; do if [[ -f $license ]]; then cp "$license" "$root/"; fi; done
+            printf '%s\n' "$GITHUB_SHA" "$cpu" "$(rustc -V)" > "$root/BUILD"
+            tar --zstd -cf "../out/$COMPONENT-$profile.tar.zst" -C "$RUNNER_TEMP" "$COMPONENT-$profile"
+            tar --zstd -tf "../out/$COMPONENT-$profile.tar.zst" >/dev/null
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.architecture }}
+          path: out/*.tar.zst
+          if-no-files-found: error
+          retention-days: 5
+
+  release:
+    needs: compile
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: out
+      - name: Publish both architectures together
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPONENT: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          for profile in x86-64 x86-64-v{2,3,4} znver{1..5} arm64 mac-m{1..4} snapdragon-x; do
+            test -s "$COMPONENT-$profile.tar.zst"
+          done
+          sha256sum *.tar.zst > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --title "$COMPONENT Linux $GITHUB_REF_NAME" \
+            --notes "Compiled Linux binaries for existing systems. arm64 is the common Apple Silicon and Snapdragon baseline. CPU tuning applies to final Rust targets. These archives require system libraries and component resources. Keep the distribution packages for services and configuration. The installer targets the x86 live environment. Hardware and boot support are not implied by compilation. Verify SHA256SUMS before use." \
+            SHA256SUMS *.tar.zst
