@@ -134,7 +134,7 @@ test the boot process or drivers. The test skips execution of AVX-512
 compressors when the machine does not match. Run these on compatible
 machines before marking them hardware tested.
 
-## Publish the same files in all four repositories
+## Publish Linux profiles and installation media
 
 1. Put the platform changes on the three `main` branches first. The base
    workflow needs read access to each public repository in the same GitHub
@@ -145,8 +145,8 @@ machines before marking them hardware tested.
    their exact commits and the ISO and base commits in `SOURCES`. It builds
    all targets and runs the tests before publication.
 3. After the base release is available, use its `SOURCES` file to place the
-   same tag on the indicated commit in each platform repository. Each
-   platform workflow checks the commit and the SHA-256 file before it
+   same tag on the indicated Mac commit. The Mac workflow checks
+   the commit and the SHA-256 file before it
    publishes the same 16 archives. Never move a published tag. Use a new
    version for changes.
 
@@ -155,3 +155,29 @@ tags are separate from Mac image and package tags. The Mac installer
 continues to use the latest image. Each archive contains its own guide,
 licenses, assistant and build files. SHA-256 checks detect corruption.
 Obtain the checksums from a trusted release.
+
+The x86 repository publishes installation media only. Its `iso-v*`
+workflow verifies the matching official ISO and splits large files for
+GitHub. The release links to the full image. The Snapdragon repository
+supplies board settings and patches. Leave it untagged until installation
+media are ready.
+
+## Component binaries
+
+The component repositories use a `linux-binaries` branch and `linux-v*`
+tags. The caller in each repository pins the reusable `component.yml`
+workflow by commit. Start a new build from the desired source revision
+with the caller included. Check the shared workflow revision before
+pushing a new tag. The release job needs both native builds to pass.
+
+Each release contains nine x86 profiles, a shared ARM64 baseline, four
+Apple CPU profiles and a Snapdragon X profile. The final Rust targets
+use CPU-specific code generation. The dependencies use the native
+architecture baseline. Each archive records the build target, source
+revisions and Cargo lockfile. Use the matching system libraries and
+component resources. Compiling an installer for a CPU does not add boot
+support. Component builds do not use the migration tools' PGO data.
+
+The ISO recipes and snapd use separate `packages-v*` tags. The optional
+NVIDIA provider uses `cuda-v*` in crowndictator. These releases leave
+the signed package channel and the ISO manifest pins unchanged.
