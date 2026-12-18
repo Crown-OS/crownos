@@ -52,8 +52,10 @@ jobs:
             install_arch_packages() { pacman "$@"; }
             install_arch_packages -Syu --noconfirm
           fi
-          install_arch_packages -S --needed --noconfirm base-devel git
+          install_arch_packages -S --needed --noconfirm base-devel git zstd
           id builder >/dev/null 2>&1 || useradd -m builder
+          # Arch Linux ARM can use another compression format by default.
+          runuser -u builder -- bash -c 'printf "%s\n" "PKGEXT=.pkg.tar.zst" "PKGDEST=/build/out" > "$HOME/.makepkg.conf"'
           case "$GITHUB_REPOSITORY" in
             Crown-OS/crownos-iso)
               install_arch_packages -S --needed --noconfirm go libdrm neovim yazi python jq rust gtk-update-icon-cache
@@ -84,8 +86,9 @@ jobs:
             (cd "source/$path"
              runuser -u builder -- env CROWNOS_VERSION=0.6.0 CROWNOS_BUILD_ID="$GITHUB_SHA" \
                CROWNOS_SIBLINGS=/build CROWNOS_ICON_THEME=/build/crownos-icon-theme \
-               PKGDEST=/build/out GOFLAGS=-buildvcs=false makepkg --nodeps --ignorearch --noconfirm)
+               PKGEXT=.pkg.tar.zst PKGDEST=/build/out GOFLAGS=-buildvcs=false makepkg --nodeps --ignorearch --noconfirm)
           done
+          ls -lh out/
           for file in out/*.pkg.tar.zst; do pacman -Qp "$file"; done
           BUILD
       - uses: actions/upload-artifact@v4
