@@ -42,17 +42,21 @@ jobs:
           docker run --rm -i -v "$PWD:/build" -w /build -e GITHUB_SHA -e GITHUB_REPOSITORY "$image" bash -seuo pipefail <<'BUILD'
           if [[ $(uname -m) == aarch64 ]]; then
             source mac/config/crownos-mac.env
+            # Docker blocks Landlock on the ARM runner. Limit this setting to
+            # pacman downloads in the disposable build root. Keep key checks.
+            install_arch_packages() { pacman --disable-sandbox --disable-download-timeout "$@"; }
             pacman-key --init
             pacman-key --populate
-            pacman --disable-download-timeout -Syu --noconfirm --ignore "${HOLD_PACKAGES// /,}"
+            install_arch_packages -Syu --noconfirm --ignore "${HOLD_PACKAGES// /,}"
           else
-            pacman -Syu --noconfirm
+            install_arch_packages() { pacman "$@"; }
+            install_arch_packages -Syu --noconfirm
           fi
-          pacman -S --needed --noconfirm base-devel git
+          install_arch_packages -S --needed --noconfirm base-devel git
           id builder >/dev/null 2>&1 || useradd -m builder
           case "$GITHUB_REPOSITORY" in
             Crown-OS/crownos-iso)
-              pacman -S --needed --noconfirm go libdrm neovim yazi python jq rust gtk-update-icon-cache
+              install_arch_packages -S --needed --noconfirm go libdrm neovim yazi python jq rust gtk-update-icon-cache
               for dep in crownos-icon-theme crownos-plugins crownos-config vendor; do
                 git clone -q --depth 1 "https://github.com/Crown-OS/$dep.git"
               done
@@ -70,7 +74,7 @@ jobs:
             Crown-OS/crownos-appstore)
               recipes=(packaging/snapd)
               (source source/packaging/snapd/PKGBUILD
-               pacman -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}")
+               install_arch_packages -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}")
               ;;
           esac
           chown -R builder source out
