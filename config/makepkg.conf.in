@@ -1,0 +1,73 @@
+# Use with makepkg --config. Keep site settings and user overrides.
+source /etc/makepkg.conf || return 1
+for _crown_file in /etc/makepkg.conf.d/*.conf; do
+    if [[ -f $_crown_file ]]; then
+        source "$_crown_file" || return 1
+    fi
+done
+_crown_file=${XDG_CONFIG_HOME:-$HOME/.config}/pacman/makepkg.conf
+if [[ -r $_crown_file ]]; then
+    source "$_crown_file" || return 1
+elif [[ -r $HOME/.makepkg.conf ]]; then
+    source "$HOME/.makepkg.conf" || return 1
+fi
+unset _crown_file
+
+[[ $CARCH == @ARCH@ ]] || { echo "CrownOS requires @ARCH@" >&2; return 1; }
+export CC=clang CXX=clang++ AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib
+_crown_flags="@CPU_FLAGS@ -O3 -pipe -fno-omit-frame-pointer"
+_crown_ld="-fuse-ld=lld -Wl,-O2 -Wl,--as-needed"
+# Clang gives -march precedence over -mcpu even if it occurs first.
+_crown_tune() {
+    local -a words=() kept=()
+    local word
+    read -r -a words <<< "${!1:-}"
+    for word in "${words[@]}"; do
+        case $word in
+            -march=*|-mtune=*|-mcpu=*|-O*|-flto|-flto=*) ;;
+            *) kept+=("$word") ;;
+        esac
+    done
+    printf -v "$1" '%s' "${kept[*]} $_crown_flags"
+}
+_crown_tune CFLAGS
+_crown_tune CXXFLAGS
+unset -f _crown_tune
+LDFLAGS="${LDFLAGS:-} $_crown_ld"
+unset _crown_flags _crown_ld
+LTOFLAGS="-flto=thin"
+OPTIONS+=(lto)
+export RUSTFLAGS="${RUSTFLAGS:-} -Ctarget-cpu=@RUST_CPU@ -Cforce-frame-pointers=yes -Clink-arg=-fuse-ld=lld"
+export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+PKGEXT='.pkg.tar.zst'
+COMPRESSZST=("${BASH_SOURCE[0]%/*}/crown-zstd" -T0 -3 -c -q -)
+
+# Scope instrumentation to the selected package and training workload.
+if [[ -n ${CROWN_PGO_GENERATE:-} && -n ${CROWN_PGO_USE:-} ]]; then
+    echo "Select only one Clang PGO stage" >&2
+    return 1
+fi
+_crown_profile=${CROWN_PGO_GENERATE:-${CROWN_PGO_USE:-}}
+if [[ -n $_crown_profile ]]; then
+    if [[ $_crown_profile != /* || $_crown_profile == *[[:space:]]* ]]; then
+        echo "Use an absolute profile path without whitespace" >&2
+        return 1
+    fi
+    if [[ -n ${CROWN_PGO_GENERATE:-} ]]; then
+        [[ -d $_crown_profile && -w $_crown_profile ]] || return 1
+        _crown_pgo="-fprofile-instr-generate=$_crown_profile/%m-%p.profraw"
+        LDFLAGS+=" $_crown_pgo"
+    else
+        [[ -f $_crown_profile && -s $_crown_profile ]] || return 1
+        _crown_pgo="-fprofile-instr-use=$_crown_profile -Werror=profile-instr-out-of-date"
+    fi
+    CFLAGS+=" $_crown_pgo"
+    CXXFLAGS+=" $_crown_pgo"
+fi
+unset _crown_profile _crown_pgo
+if [[ ${CROWN_BOLT:-0} == 1 ]]; then
+    LDFLAGS+=" -Wl,--emit-relocs"
+    export RUSTFLAGS="$RUSTFLAGS -Clink-arg=-Wl,--emit-relocs"
+    export CARGO_PROFILE_RELEASE_STRIP=none
+    OPTIONS+=('!strip')
+fi

@@ -1,0 +1,9 @@
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[target.@ARCH@-unknown-linux-gnu]
+linker = "clang"
+rustflags = ["-Ctarget-cpu=@RUST_CPU@", "-Cforce-frame-pointers=yes", "-Clink-arg=-fuse-ld=lld"]

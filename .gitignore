@@ -1,3 +1,8 @@
 /target/
 /.claude/settings.local.json
 /.playwright-mcp/
+.build/
+dist/
+__pycache__/
+.venv/
+/platforms/target/
