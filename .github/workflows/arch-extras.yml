@@ -1,0 +1,116 @@
+name: Native Arch packages
+on:
+  workflow_call:
+permissions:
+  contents: read
+
+jobs:
+  makepkg:
+    if: startsWith(github.ref, 'refs/tags/packages-v') && (github.repository == 'Crown-OS/crownos-iso' || github.repository == 'Crown-OS/crownos-appstore')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Crown-OS/crownos-mac
+          ref: d99d328dc395d6b5c2dfa296990deb9b2b8493cf
+          path: mac
+          persist-credentials: false
+      - name: Prepare native Arch Linux ARM root
+        if: runner.arch == 'ARM64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y btrfs-progs python3-cryptography
+          mac/scripts/fetch-aurora "$RUNNER_TEMP/aurora"
+          sudo mac/scripts/export-root "$RUNNER_TEMP/aurora/aurora.env" arch-build
+      - name: Build the tagged recipes
+        run: |
+          set -eu
+          image=arch-build
+          if [[ $(uname -m) == x86_64 ]]; then image=archlinux:latest; fi
+          mkdir out
+          docker run --rm -i -v "$PWD:/build" -w /build -e GITHUB_SHA -e GITHUB_REPOSITORY "$image" bash -seuo pipefail <<'BUILD'
+          if [[ $(uname -m) == aarch64 ]]; then
+            source mac/config/crownos-mac.env
+            pacman-key --init
+            pacman-key --populate
+            pacman --disable-download-timeout -Syu --noconfirm --ignore "${HOLD_PACKAGES// /,}"
+          else
+            pacman -Syu --noconfirm
+          fi
+          pacman -S --needed --noconfirm base-devel git
+          id builder >/dev/null 2>&1 || useradd -m builder
+          case "$GITHUB_REPOSITORY" in
+            Crown-OS/crownos-iso)
+              pacman -S --needed --noconfirm go libdrm neovim yazi python jq rust gtk-update-icon-cache
+              for dep in crownos-icon-theme crownos-plugins crownos-config vendor; do
+                git clone -q --depth 1 "https://github.com/Crown-OS/$dep.git"
+              done
+              mapfile -t recipes < <(sed -n 's/^source = "\(packaging\/[^"]*\)"$/\1/p' source/components.toml)
+              test "${#recipes[@]}" -eq 9
+              # Only x86 uses the ISO's boot hooks. ARM keeps the host boot chain.
+              if [[ $(uname -m) == aarch64 ]]; then
+                mv source/packaging/boot boot-x86
+                mkdir source/packaging/boot
+                grep -vFx -f <(grep -v '^#' mac/config/exclude-packages.list) source/packages/desktop.list > filtered
+                mv filtered source/packages/desktop.list
+              fi
+              sed -i "s/^arch=(any)/arch=($(uname -m))/" source/packaging/crownos-base/PKGBUILD
+              ;;
+            Crown-OS/crownos-appstore)
+              recipes=(packaging/snapd)
+              (source source/packaging/snapd/PKGBUILD
+               pacman -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}")
+              ;;
+          esac
+          chown -R builder source out
+          git config --system --add safe.directory /build/source
+          for path in "${recipes[@]}"; do
+            if [[ $(uname -m) == aarch64 ]] && grep -qxF 'arch=(any)' "source/$path/PKGBUILD"; then continue; fi
+            (cd "source/$path"
+             runuser -u builder -- env CROWNOS_VERSION=0.6.0 CROWNOS_BUILD_ID="$GITHUB_SHA" \
+               CROWNOS_SIBLINGS=/build CROWNOS_ICON_THEME=/build/crownos-icon-theme \
+               PKGDEST=/build/out GOFLAGS=-buildvcs=false makepkg --nodeps --ignorearch --noconfirm)
+          done
+          for file in out/*.pkg.tar.zst; do pacman -Qp "$file"; done
+          BUILD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ runner.arch }}
+          path: out/*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 5
+  publish:
+    needs: makepkg
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: out
+      - working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for arch in x86_64 aarch64; do
+            test -n "$(find . -name "*-$arch.pkg.tar.zst" -print -quit)"
+          done
+          sha256sum *.pkg.tar.zst > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --title "Native Arch packages $GITHUB_REF_NAME" \
+            --notes "Standalone packages for x86-64 and Arch Linux ARM. The any packages are shared. These builds are outside the signed system update channel." \
+            SHA256SUMS *.pkg.tar.zst
