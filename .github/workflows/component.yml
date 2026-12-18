@@ -82,6 +82,16 @@ jobs:
             -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON
           cmake --build jpeg-build --target turbojpeg-static --parallel 4
           test -s jpeg-build/libturbojpeg.a
+          # Impeller embeds libjpeg. Keep the codec's private copy local to
+          # one object so that only the TurboJPEG API reaches the linker.
+          (
+            cd jpeg-build
+            mv libturbojpeg.a original.a
+            ld -r --whole-archive original.a --no-whole-archive -o combined.o
+            objcopy --wildcard --keep-global-symbol='tj*' combined.o private.o
+            ar rcs libturbojpeg.a private.o
+            nm -g --defined-only private.o | grep ' tj3Init$'
+          )
           echo "TURBOJPEG_SOURCE=explicit" >> "$GITHUB_ENV"
           echo "TURBOJPEG_STATIC=1" >> "$GITHUB_ENV"
           echo "TURBOJPEG_LIB_DIR=$PWD/jpeg-build" >> "$GITHUB_ENV"
