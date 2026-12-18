@@ -37,7 +37,7 @@ jobs:
             libfreetype-dev libdbus-1-dev libbluetooth-dev libxcb1-dev libx11-dev libsystemd-dev \
             libegl-dev libgles-dev libgbm-dev libpipewire-0.3-dev libasound2-dev libpulse-dev \
             libsqlite3-dev libatspi2.0-dev libpam0g-dev libinput-dev libseat-dev libudev-dev libevdev-dev \
-            libpixman-1-dev libdrm-dev libjpeg-dev libturbojpeg0-dev libheif-dev libpoppler-glib-dev libcairo2-dev \
+            libpixman-1-dev libdrm-dev libva-dev libjpeg-dev libheif-dev libpoppler-glib-dev libcairo2-dev \
             libgstreamer-plugins-base1.0-dev libavcodec-dev libavutil-dev libavformat-dev \
             libavdevice-dev libavfilter-dev libswscale-dev libswresample-dev libshaderc-dev
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
@@ -69,6 +69,23 @@ jobs:
           for dir in */.git; do
             printf '%s  %s\n' "$(git -C "${dir%/.git}" rev-parse HEAD)" "${dir%/.git}"
           done > SOURCES
+      - name: Build TurboJPEG 3 for the image codecs
+        run: |
+          set -euo pipefail
+          grep -q '^name = "turbojpeg-sys"' "$COMPONENT/Cargo.lock" || exit 0
+          cd "$RUNNER_TEMP"
+          if [[ $(uname -m) == x86_64 ]]; then apt-get install -y nasm; fi
+          curl --retry 3 -fsSL https://codeload.github.com/libjpeg-turbo/libjpeg-turbo/tar.gz/refs/tags/3.1.2 -o jpeg.tar.gz
+          echo '560f6338b547544c4f9721b18d8b87685d433ec78b3c644c70d77adad22c55e6  jpeg.tar.gz' | sha256sum --check -
+          tar -xzf jpeg.tar.gz
+          cmake -S libjpeg-turbo-3.1.2 -B jpeg-build -DCMAKE_BUILD_TYPE=Release \
+            -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+          cmake --build jpeg-build --target turbojpeg-static --parallel 4
+          test -s jpeg-build/libturbojpeg.a
+          echo "TURBOJPEG_SOURCE=explicit" >> "$GITHUB_ENV"
+          echo "TURBOJPEG_STATIC=1" >> "$GITHUB_ENV"
+          echo "TURBOJPEG_LIB_DIR=$PWD/jpeg-build" >> "$GITHUB_ENV"
+          echo "TURBOJPEG_INCLUDE_DIR=$PWD/libjpeg-turbo-3.1.2/src" >> "$GITHUB_ENV"
       - name: Build and verify each CPU variant
         working-directory: ${{ github.event.repository.name }}
         env:
