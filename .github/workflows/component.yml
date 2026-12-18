@@ -37,7 +37,7 @@ jobs:
             libfreetype-dev libdbus-1-dev libbluetooth-dev libxcb1-dev libx11-dev libsystemd-dev \
             libegl-dev libgles-dev libgbm-dev libpipewire-0.3-dev libasound2-dev libpulse-dev \
             libsqlite3-dev libatspi2.0-dev libinput-dev libseat-dev libudev-dev libevdev-dev \
-            libpixman-1-dev libdrm-dev libjpeg-dev libheif-dev libpoppler-glib-dev libcairo2-dev \
+            libpixman-1-dev libdrm-dev libjpeg-dev libturbojpeg0-dev libheif-dev libpoppler-glib-dev libcairo2-dev \
             libgstreamer-plugins-base1.0-dev libavcodec-dev libavutil-dev libavformat-dev \
             libavdevice-dev libavfilter-dev libswscale-dev libswresample-dev libshaderc-dev
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
