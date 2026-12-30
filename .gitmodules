@@ -294,3 +294,8 @@
 	url = https://github.com/Crown-OS/crownos-mac-intel.git
 	branch = main
 	ignore = all
+[submodule "crownos-actions"]
+	path = crownos-actions
+	url = https://github.com/Crown-OS/crownos-actions.git
+	branch = main
+	ignore = all
