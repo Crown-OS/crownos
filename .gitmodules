@@ -259,3 +259,38 @@
 	url = https://github.com/Crown-OS/crownos-inference.git
 	branch = main
 	ignore = all
+[submodule "crownos-snapdragon"]
+	path = crownos-snapdragon
+	url = https://github.com/Crown-OS/crownos-snapdragon.git
+	branch = main
+	ignore = all
+[submodule "crownos-x86"]
+	path = crownos-x86
+	url = https://github.com/Crown-OS/crownos-x86.git
+	branch = main
+	ignore = all
+[submodule "crownos-mac"]
+	path = crownos-mac
+	url = https://github.com/Crown-OS/crownos-mac.git
+	branch = main
+	ignore = all
+[submodule "crownos-mac-installer"]
+	path = crownos-mac-installer
+	url = https://github.com/Crown-OS/crownos-mac-installer.git
+	branch = main
+	ignore = all
+[submodule "crownos-install-common"]
+	path = crownos-install-common
+	url = https://github.com/Crown-OS/crownos-install-common.git
+	branch = main
+	ignore = all
+[submodule "crownos-arm"]
+	path = crownos-arm
+	url = https://github.com/Crown-OS/crownos-arm.git
+	branch = main
+	ignore = all
+[submodule "crownos-mac-intel"]
+	path = crownos-mac-intel
+	url = https://github.com/Crown-OS/crownos-mac-intel.git
+	branch = main
+	ignore = all
