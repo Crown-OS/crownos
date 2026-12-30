@@ -23,7 +23,8 @@ ZIG_VERSION = "0.15.2"
 ZSTD = "1.5.7"
 SOURCE = f"https://codeload.github.com/facebook/zstd/tar.gz/refs/tags/v{ZSTD}"
 DIGEST = "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3"
-PLATFORMS = ("x86", "mac", "snapdragon")
+IMAGE_PLATFORM = {"x86": "x86_64", "mac": "apple-silicon", "snapdragon": "snapdragon"}
+PLATFORMS = tuple(IMAGE_PLATFORM)
 
 
 def sha256(path):
@@ -33,7 +34,9 @@ def sha256(path):
 def profiles():
     result = {}
     for platform in PLATFORMS:
-        repo = ROOT.parent / f"crownos-{platform}"
+        repo = ROOT / f"crownos-{platform}"
+        if not (repo / "platform.toml").is_file():
+            repo = ROOT.parent / repo.name
         meta = tomllib.loads((repo / "platform.toml").read_text())
         cpus = meta.pop("profiles")
         if cpus.get(meta["baseline"]) != "baseline":
@@ -100,8 +103,13 @@ def configure(profile, output):
     tomllib.loads((output / "cargo.toml").read_text())
     subprocess.run(["bash", "-n", output / "makepkg.conf"], check=True)
     excluded = set(package_list(config / "exclude-packages.list"))
+    platform = IMAGE_PLATFORM[profile["platform"]]
     packages = package_list(iso / "packages" / "desktop.list")
-    (output / "desktop.list").write_text("".join(f"{pkg}\n" for pkg in packages if pkg not in excluded))
+    platform_lists = iso / "packages" / "platforms"
+    if platform_lists.is_dir():
+        packages += package_list(platform_lists / platform / "platform.list")
+    (output / "desktop.list").write_text("".join(
+        f"{pkg}\n" for pkg in dict.fromkeys(packages) if pkg not in excluded))
     defaults = output / "defaults"
     defaults.mkdir()
     for path in sorted((iso / "defaults").glob("*.ron")):

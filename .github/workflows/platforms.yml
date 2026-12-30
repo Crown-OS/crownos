@@ -52,7 +52,7 @@ jobs:
       - name: Install the pinned cross-compilation tools
         working-directory: CrownOS
         run: |
-          git submodule update --init --depth 1 -- crownos-iso
+          git submodule update --init --remote --depth 1 -- crownos-iso
           python3 -m venv "$RUNNER_TEMP/build-env"
           source "$RUNNER_TEMP/build-env/bin/activate"
           python -m pip install ziglang==0.15.2
@@ -71,6 +71,7 @@ jobs:
       - name: Build and verify every archive
         working-directory: CrownOS
         run: |
+          python -m unittest discover -s tests -p test_profiles.py
           python scripts/build_platforms.py --jobs 2
           python tests/verify_release.py dist
           for repo in . crownos-iso ../crownos-{x86,mac,snapdragon}; do
@@ -102,4 +103,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "CrownOS Linux $GITHUB_REF_NAME" \
             --notes "PGO and BOLT optimized Linux tools. Each archive includes optimization.json with the training sources and layout mode. See SOURCES for the exact revisions. Verify SHA256SUMS before installation." \
-            SOURCES SHA256SUMS *.tar.xz
+            SOURCES SHA256SUMS ./*.tar.xz

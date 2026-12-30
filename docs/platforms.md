@@ -10,8 +10,11 @@ The workspace coordinates four repositories. Keep them side by side. The
 | `Crown-OS/crownos-mac` | Apple SoCs, page alignment, existing Aurora package exclusions |
 | `Crown-OS/crownos-snapdragon` | Qualcomm boards, Arm atomics and package exclusions |
 
-The base takes the six RON defaults and the desktop package list from its
-`crownos-iso` submodule. It applies each platform's `config/build.patch` to a
+The builder combines `packages/desktop.list` and the matching
+`packages/platforms/<id>/platform.list` in `crownos-iso`. It then removes
+the profile exclusions. This preserves the boot manager on an existing
+Linux installation. The builder also copies the six RON defaults from
+`crownos-iso`. It applies each platform's `config/build.patch` to a
 temporary copy of the common configuration. This keeps a single source for
 the desktop defaults and leaves ISO package pins intact. Use `platform.toml`
 to select CPU models. AArch64 profiles need a device tree match.
@@ -47,7 +50,7 @@ them, run these commands.
 
 ```sh
 cd CrownOS
-git submodule update --init -- crownos-iso
+git submodule update --init --remote -- crownos-iso
 rustup component add llvm-tools-preview
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 python3 -m venv .venv
