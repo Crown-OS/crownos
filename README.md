@@ -4,6 +4,7 @@ This is the base workspace for CrownOS. It contains the component submodules,
 the shared compiler configuration and the Linux profile assistant. The
 profile release builder uses PGO and LLVM BOLT for both Linux programs.
 
+- [Build and qualify installation images and native migration assistants](docs/distribution.md)
 - [Choose a profile and migrate an existing Linux install](platforms/README.md)
 - [Build and release the x86, Mac and Snapdragon profiles](docs/platforms.md)
 

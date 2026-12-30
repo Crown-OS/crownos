@@ -50,3 +50,22 @@ platform-build *arguments:
 # Verify all release archives, including migration and rollback
 platform-check:
     python3 tests/verify_release.py dist
+
+# Test the native assistants, installation images, signed catalog and updates with fixtures
+distribution-check:
+    scripts/distribution/check.sh
+
+# Run the non-writing migration wizard probe in a private desktop
+distribution-smoke:
+    cargo build --locked --manifest-path migration-assistant/Cargo.toml -p migration-assistant
+    python3 crownui/scripts/nested-test.py migration-assistant/target/debug/migration-assistant --smoke-test
+
+# Render the live installer's fixture pages without running its installer engine
+distribution-render:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CROWNOS_INSTALLER_RENDER_DIR="$PWD/target/distribution/screens"
+    mkdir -p "$CROWNOS_INSTALLER_RENDER_DIR"
+    test_args=(--manifest-path crownos-installer/Cargo.toml --locked -p crownos-installer --bin crownos-installer)
+    cargo test "${test_args[@]}" --no-run
+    python3 crownui/scripts/nested-test.py cargo test "${test_args[@]}" ui::window_tests::render_every_page -- --ignored --exact

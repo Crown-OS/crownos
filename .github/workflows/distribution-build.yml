@@ -1,0 +1,235 @@
+name: Build a CrownOS distribution candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [x86_64, arm64, snapdragon, mac-intel, apple-silicon]
+        required: true
+      version:
+        description: Numeric version of the crownos-iso tag, without v
+        required: true
+        type: string
+      status:
+        type: choice
+        options: [preview, stable]
+        required: true
+      models:
+        description: JSON array of exact model IDs. Only a generic x86 PC accepts [].
+        type: string
+        default: '[]'
+      limitations:
+        description: JSON array of user-visible limitations
+        type: string
+        default: '[]'
+      image_run:
+        description: Successful tagged crownos-iso release run for x86_64
+        type: string
+      app_run:
+        description: Notarized crownos-mac-installer run for either Mac
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CROWNOS_PLATFORM: ${{ inputs.platform }}
+  VERSION: ${{ inputs.version }}
+  MODELS: ${{ inputs.models }}
+  RELEASE_STATUS: ${{ inputs.status }}
+  LIMITATIONS: ${{ inputs.limitations }}
+  CROWNOS_CATALOG_PUBLIC_KEY: ${{ vars.CROWNOS_CATALOG_PUBLIC_KEY }}
+
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate inputs and record revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $CROWNOS_CATALOG_PUBLIC_KEY =~ ^[a-f0-9]{64}$ ]]
+          jq -e --arg p "$CROWNOS_PLATFORM" 'type=="array" and
+            ($p=="x86_64" or length>0) and all(.[]; type=="string" and length>0)' <<<"$MODELS"
+          jq -e 'type=="array" and all(.[]; type=="string" and length>0)' <<<"$LIMITATIONS"
+          if [[ $CROWNOS_PLATFORM == mac-intel || $CROWNOS_PLATFORM == apple-silicon ]]; then
+            [[ $RELEASE_STATUS == stable ]] || { echo "Mac installers require a stable catalog entry."; exit 1; }
+          fi
+          python3 scripts/distribution/sources.py resolve
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sources
+          path: sources.json
+          if-no-files-found: error
+
+  assistant:
+    needs: resolve
+    if: inputs.platform != 'apple-silicon' && inputs.platform != 'mac-intel'
+    environment: distribution-build
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows, linux]
+    runs-on: ${{ matrix.host == 'linux' && (inputs.platform == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm') || (inputs.platform == 'x86_64' && 'windows-2025' || 'windows-11-arm') }}
+    timeout-minutes: 120
+    env:
+      IMPELLER_CACHE_DIR: ${{ github.workspace }}/crownui/.impeller_cache
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sources
+      - shell: bash
+        run: python3 scripts/distribution/sources.py assistant
+      - uses: ./crownui/.github/actions/setup
+        with:
+          siblings: ''
+      - name: Check the native SDK and build the signed-catalog client
+        shell: bash
+        run: |
+          cd crownui
+          target=$(rustc -vV | awk '/^host:/ {print $2}')
+          python3 scripts/verify-sdk.py "$target"
+          cd ..
+          cargo test --locked --manifest-path crownos-install-common/Cargo.toml --workspace
+          cargo test --locked --manifest-path migration-assistant/Cargo.toml -p migration-distribution
+          CROWNOS_ASSISTANT_PLATFORM="$CROWNOS_PLATFORM" cargo build --release --locked --manifest-path migration-assistant/Cargo.toml -p migration-assistant
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: |
+          bash migration-assistant/packaging/test-linux.sh
+          bash migration-assistant/packaging/linux.sh
+      - name: Check the Windows runtime and installer compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./migration-assistant/packaging/test-windows.ps1
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+      - name: Sign the native Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_PFX: ${{ secrets.CROWNOS_WINDOWS_PFX }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.CROWNOS_WINDOWS_PFX_PASSWORD }}
+          ANGLE_URL: ${{ runner.arch == 'ARM64' && vars.CROWNOS_ANGLE_ARM64_URL || vars.CROWNOS_ANGLE_X64_URL }}
+          ANGLE_SHA256: ${{ runner.arch == 'ARM64' && vars.CROWNOS_ANGLE_ARM64_SHA256 || vars.CROWNOS_ANGLE_X64_SHA256 }}
+        run: ./scripts/distribution/windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assistant-${{ matrix.host }}
+          path: native/migration-*
+          if-no-files-found: error
+
+  media:
+    needs: resolve
+    timeout-minutes: 240
+    runs-on: ${{ (inputs.platform == 'arm64' || inputs.platform == 'snapdragon') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sources
+      - run: python3 scripts/distribution/sources.py media
+      - name: Reuse the released PC image and matching repository
+        if: inputs.platform == 'x86_64'
+        env:
+          GH_TOKEN: ${{ secrets.CROWNOS_SOURCES_TOKEN || github.token }}
+          CROWNOS_ISO_PUBLIC_KEY: ${{ vars.CROWNOS_ISO_PUBLIC_KEY }}
+          IMAGE_RUN: ${{ inputs.image_run }}
+        run: scripts/distribution/x86-release.sh
+      - name: Build the platform image and its native repository together
+        if: inputs.platform != 'apple-silicon' && inputs.platform != 'x86_64'
+        env:
+          ARM_IMAGE: ${{ vars.CROWNOS_ARM64_BUILD_IMAGE }}
+          GH_TOKEN: ${{ secrets.CROWNOS_SOURCES_TOKEN || github.token }}
+        run: |
+          builder=archlinux:latest
+          if [[ $CROWNOS_PLATFORM != mac-intel ]]; then
+            [[ "$ARM_IMAGE" =~ ^[a-z0-9._:/-]+@sha256:[a-f0-9]{64}$ ]]
+            builder=$ARM_IMAGE
+          fi
+          docker run --rm --privileged -v "$PWD:/build" -w /build \
+            -e CROWNOS_PLATFORM -e GH_TOKEN -e VERSION -e RELEASE_STATUS \
+            "$builder" bash scripts/distribution/build-media.sh
+          mkdir media packages
+          mv crownos-iso/out/*.iso media/
+          cp crownos-iso/target/repo/*.pkg.tar.zst packages/
+      - name: Read the migration files from the exact tested ISO
+        if: inputs.platform != 'apple-silicon'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools
+          scripts/distribution/extract-media.sh
+          echo "repository_sha256 $(crownos-iso/scripts/repository-digest.sh packages)"
+      - name: Retrieve the notarized Mac application and Apple Silicon catalog
+        if: inputs.platform == 'apple-silicon' || inputs.platform == 'mac-intel'
+        env:
+          GH_TOKEN: ${{ secrets.CROWNOS_SOURCES_TOKEN || github.token }}
+          APP_RUN: ${{ inputs.app_run }}
+        run: scripts/distribution/mac-release.sh
+      - uses: actions/upload-artifact@v4
+        if: inputs.platform != 'apple-silicon'
+        with:
+          name: repo-${{ inputs.platform }}
+          path: packages/*.pkg.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+      - name: Keep a consistent directory layout for the assembly job
+        run: |
+          mkdir bundle
+          mv media bundle/
+          if [[ -d native ]]; then mv native bundle/; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: bundle/
+          compression-level: 0
+          if-no-files-found: error
+
+  assemble:
+    needs: [media, assistant]
+    if: always() && needs.media.result == 'success' && (needs.assistant.result == 'success' || (needs.assistant.result == 'skipped' && (inputs.platform == 'apple-silicon' || inputs.platform == 'mac-intel')))
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: sources
+      - run: python3 scripts/distribution/sources.py assemble
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - uses: actions/download-artifact@v4
+        if: needs.assistant.result == 'success'
+        with:
+          pattern: assistant-*
+          merge-multiple: true
+          path: native
+      - run: |
+          node --test tests/distribution.mjs
+          node scripts/distribution/assemble.mjs
+          cp sources.json distribution/
+          if [[ -e media/mac-build.txt ]]; then cp media/mac-build.txt distribution/mac-build.json; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distribution-${{ inputs.platform }}
+          path: distribution/
+          compression-level: 0
+          if-no-files-found: error
